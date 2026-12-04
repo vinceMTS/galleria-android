@@ -32,7 +32,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "app.galleria"
+        applicationId = "io.github.vincemts.galleria" // D-053: final, never change
         minSdk = 34
         targetSdk = 37
         versionCode = 1

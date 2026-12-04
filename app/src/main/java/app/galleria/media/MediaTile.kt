@@ -1,5 +1,6 @@
 package app.galleria.media
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -19,6 +22,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.galleria.data.MediaEntity
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.compose.rememberAsyncImagePainter
 
 /**
  * A square thumbnail of a photo or video, used by Recents and by every grid.
@@ -34,8 +39,20 @@ fun MediaTile(media: MediaEntity?, onClick: () -> Unit, corner: Dp = 4.dp) {
             .then(if (media != null) Modifier.clickable(onClick = onClick) else Modifier),
     ) {
         if (media == null) return@Box
-        AsyncImage(
-            model = Thumbnail(media.id, media.volume, media.isVideo, thumbnailAspect(media.width, media.height)),
+        val thumbnail = Thumbnail(media.id, media.volume, media.isVideo, thumbnailAspect(media.width, media.height))
+        val sharp = rememberAsyncImagePainter(thumbnail, contentScale = ContentScale.Crop)
+        val sharpState by sharp.state.collectAsState()
+        // D-054 C: Android's quick thumbnail underneath until the sharp one is ready.
+        if (sharpState !is AsyncImagePainter.State.Success) {
+            AsyncImage(
+                model = thumbnail.copy(fast = true),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Image(
+            painter = sharp,
             contentDescription = media.name,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),

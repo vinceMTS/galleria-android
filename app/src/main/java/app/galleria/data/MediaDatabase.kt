@@ -110,6 +110,9 @@ data class MonthSummary(
     val coverHeight: Int?,
 )
 
+/** What the background preparation of thumbnails needs (D-054 D). */
+data class ThumbnailRow(val id: Long, val volume: String, val isVideo: Boolean, val width: Int?, val height: Int?)
+
 /** Files that belong in Recents and All: folders that are neither excluded nor hidden (D-008). */
 private const val IN_ALL = """
     FROM media m LEFT JOIN folder_prefs p ON p.folderKey = m.folderKey
@@ -188,6 +191,10 @@ interface MediaDao {
 
     @Query("SELECT COUNT(*) FROM media WHERE folderKey = :folderKey")
     fun folderCount(folderKey: String): Flow<Int>
+
+    /** Every file, newest first: the order in which thumbnails are prepared. */
+    @Query("SELECT id, volume, isVideo, width, height FROM media ORDER BY dateMillis DESC, id DESC")
+    suspend fun thumbnailOrder(): List<ThumbnailRow>
 }
 
 @Dao

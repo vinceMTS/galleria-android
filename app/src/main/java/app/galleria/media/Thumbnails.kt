@@ -1,12 +1,7 @@
 package app.galleria.media
 
 import android.content.ContentResolver
-import android.content.ContentUris
 import android.graphics.Bitmap
-import android.graphics.ImageDecoder
-import android.media.MediaMetadataRetriever
-import android.net.Uri
-import android.provider.MediaStore
 import android.util.Size
 import coil3.ImageLoader
 import coil3.asImage
@@ -18,15 +13,22 @@ import coil3.key.Keyer
 import coil3.request.Options
 import coil3.size.Dimension
 import kotlin.math.min
-import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
  * A thumbnail of a photo or a video, by MediaStore id.
  * [aspect] is long side / short side (≥ 1), see [thumbnailAspect].
+ * [fast]: only Android's own thumbnail, shown while the sharp one is on its way (D-054 C).
  */
-data class Thumbnail(val id: Long, val volume: String, val isVideo: Boolean, val aspect: Float = 1f)
+data class Thumbnail(
+    val id: Long,
+    val volume: String,
+    val isVideo: Boolean,
+    val aspect: Float = 1f,
+    val fast: Boolean = false,
+)
 
 /** Long side / short side from MediaStore's size, capped for panoramas; 1 if unknown. */
 fun thumbnailAspect(width: Int?, height: Int?): Float {
@@ -43,82 +45,75 @@ private const val MAX_ASPECT = 4f
 fun isSharpEnough(width: Int, height: Int, tilePx: Int): Boolean = min(width, height) >= tilePx * 0.9f
 
 /**
- * Loads thumbnails, never from the network:
- * 1. Android's own thumbnail (`ContentResolver.loadThumbnail`): fast and cached by the system.
- * 2. If that is too small for the tile (camera photos often get the tiny 108×192 preview stored
- *    inside the JPEG) or fails, the original is decoded at the right size: photos with
- *    `ImageDecoder` (which applies the EXIF rotation), videos with a frame from the file.
+ * Loads thumbnails, never from the network (D-054):
+ * - fast: Android's own thumbnail (`ContentResolver.loadThumbnail`), often the tiny preview stored
+ *   inside the JPEG; skipped when the sharp one is already saved, since that arrives at once.
+ * - sharp, grid-sized tiles: the app's saved thumbnail ([ThumbnailCache]), made the first time.
+ * - sharp, larger tiles (big covers): made at their size and not saved.
+ * The heavy part always waits its turn in [ThumbnailWork.heavy].
  */
 class ThumbnailFetcher(
     private val data: Thumbnail,
     private val options: Options,
     private val resolver: ContentResolver,
+    private val cache: ThumbnailCache,
 ) : Fetcher {
 
-    override suspend fun fetch(): FetchResult = withContext(Dispatchers.IO) {
-        val collection = if (data.isVideo) {
-            MediaStore.Video.Media.getContentUri(data.volume)
-        } else {
-            MediaStore.Images.Media.getContentUri(data.volume)
-        }
-        val uri = ContentUris.withAppendedId(collection, data.id)
+    override suspend fun fetch(): FetchResult {
         val px = (options.size.width as? Dimension.Pixels)?.px ?: DEFAULT_PX
+        val bitmap = when {
+            data.fast -> withContext(ThumbnailWork.quick) { fastThumbnail(px) }
+            cache.covers(px) -> withContext(ThumbnailWork.quick) { cache.read(data.volume, data.id, px) }
+                ?: withContext(ThumbnailWork.heavy) {
+                    // Another request (or the background preparation) may have made it meanwhile.
+                    cache.read(data.volume, data.id, px) ?: run {
+                        currentCoroutineContext().ensureActive()
+                        cache.make(data)
+                    }
+                }
+            else -> withContext(ThumbnailWork.heavy) { largeThumbnail(px) }
+        } ?: error("No thumbnail for ${data.uri()}")
 
+        return ImageFetchResult(image = bitmap.asImage(), isSampled = true, dataSource = DataSource.DISK)
+    }
+
+    private fun fastThumbnail(px: Int): Bitmap? {
+        if (cache.covers(px) && cache.has(data.volume, data.id)) return null
+        return runCatching { resolver.loadThumbnail(data.uri(), Size(px, px), null) }.getOrNull()
+    }
+
+    private suspend fun largeThumbnail(px: Int): Bitmap? {
+        val uri = data.uri()
         // loadThumbnail fits the image *inside* the box: ask for a box as large as the long side
         // will be. The aspect is used on both sides because MediaStore ignores the photo rotation.
         val box = (px * data.aspect).toInt()
         val system = runCatching { resolver.loadThumbnail(uri, Size(box, box), null) }.getOrNull()
-
-        val bitmap = when {
-            system != null && isSharpEnough(system.width, system.height, px) -> system
-            data.isVideo -> runCatching { videoFrame(uri, px) }.getOrNull() ?: system
-            else -> runCatching { decodeImage(uri, px) }.getOrNull() ?: system
-        } ?: error("No thumbnail for $uri")
-
-        ImageFetchResult(image = bitmap.asImage(), isSampled = true, dataSource = DataSource.DISK)
+        if (system != null && isSharpEnough(system.width, system.height, px)) return system
+        currentCoroutineContext().ensureActive()
+        return when {
+            data.isVideo -> runCatching { videoFrame(resolver, uri, px) }.getOrNull() ?: system
+            else -> runCatching { decodeImage(resolver, uri, px) }.getOrNull() ?: system
+        }
     }
 
-    /** Decodes the photo so that its short side is [px]; the original file is only read. */
-    private fun decodeImage(uri: Uri, px: Int): Bitmap =
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
-            val w = info.size.width
-            val h = info.size.height
-            val scale = px.toFloat() / min(w, h)
-            if (scale < 1f) {
-                decoder.setTargetSize((w * scale).roundToInt().coerceAtLeast(1), (h * scale).roundToInt().coerceAtLeast(1))
-            }
-        }
-
-    /** A frame from the video, short side about [px]. */
-    private fun videoFrame(uri: Uri, px: Int): Bitmap? =
-        resolver.openFileDescriptor(uri, "r")?.use { fd ->
-            MediaMetadataRetriever().use { retriever ->
-                retriever.setDataSource(fd.fileDescriptor)
-                val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
-                val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
-                if (w == null || h == null || w <= 0 || h <= 0) {
-                    retriever.frameAtTime
-                } else {
-                    val scale = (px.toFloat() / min(w, h)).coerceAtMost(1f)
-                    retriever.getScaledFrameAtTime(
-                        -1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                        (w * scale).roundToInt().coerceAtLeast(1), (h * scale).roundToInt().coerceAtLeast(1),
-                    )
-                }
-            }
-        }
-
-    class Factory(private val resolver: ContentResolver) : Fetcher.Factory<Thumbnail> {
+    class Factory(private val resolver: ContentResolver, private val cache: ThumbnailCache) : Fetcher.Factory<Thumbnail> {
         override fun create(data: Thumbnail, options: Options, imageLoader: ImageLoader): Fetcher =
-            ThumbnailFetcher(data, options, resolver)
+            ThumbnailFetcher(data, options, resolver, cache)
     }
 
     class Key : Keyer<Thumbnail> {
         override fun key(data: Thumbnail, options: Options): String =
-            "thumb:${data.volume}:${data.id}:${options.size}"
+            "thumb:${data.volume}:${data.id}:${if (data.fast) "fast" else "sharp"}:${options.size}"
     }
 
     private companion object {
         const val DEFAULT_PX = 256
     }
 }
+
+/*
+ * SoftwareThumbnails: thumbnails stay in ordinary memory and the drawing thread copies each one
+ * to the GPU when it first appears. Graphics-memory ("hardware") bitmaps were tried first, but
+ * scrolling makes thousands of them and the garbage collector frees hundreds at once: the drawing
+ * thread then stops for 90-190 ms to destroy their textures (trace of 2026-12-04, see 03).
+ */

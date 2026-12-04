@@ -10,6 +10,8 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.room.withTransaction
+import app.galleria.media.ThumbnailCache
+import app.galleria.media.ThumbnailPreparer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -34,8 +36,10 @@ class MediaRepository(
     private val context: Context,
     private val db: MediaDatabase,
     private val scope: CoroutineScope,
+    thumbnails: ThumbnailCache,
 ) {
-    private val indexer = MediaIndexer(context, db)
+    private val indexer = MediaIndexer(context, db, thumbnails)
+    private val preparer = ThumbnailPreparer(context, db, thumbnails, scope)
     private val syncLock = Mutex()
     private val _syncing = MutableStateFlow(false)
 
@@ -69,6 +73,7 @@ class MediaRepository(
             _syncing.value = true
             try {
                 indexer.sync()
+                preparer.start()
             } finally {
                 _syncing.value = false
             }

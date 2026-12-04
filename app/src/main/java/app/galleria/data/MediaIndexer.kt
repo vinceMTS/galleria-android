@@ -8,6 +8,7 @@ import android.provider.MediaStore.Files.FileColumns
 import androidx.room.withTransaction
 import app.galleria.home.FolderRules
 import app.galleria.media.FileDates
+import app.galleria.media.ThumbnailCache
 
 /**
  * Keeps the index (D-030) in line with MediaStore, reading only what changed since last time
@@ -16,10 +17,12 @@ import app.galleria.media.FileDates
  *
  * Folders with a `.nomedia` file are invisible to MediaStore and so to the app (decided for now).
  * Trashed and pending files are left out by MediaStore by default.
+ * Saved thumbnails (D-054) of changed or vanished files are thrown away, to be made again.
  */
 class MediaIndexer(
     private val context: Context,
     private val db: MediaDatabase,
+    private val thumbnails: ThumbnailCache,
 ) {
     private val resolver: ContentResolver get() = context.contentResolver
 
@@ -42,12 +45,19 @@ class MediaIndexer(
         val changed = queryMedia(volume, since)
         val presentIds = queryIds(volume)
 
-        db.withTransaction {
+        val gone = db.withTransaction {
             if (fullRead) db.media().deleteVolume(volume)
             changed.chunked(500).forEach { db.media().upsert(it) }
             val gone = db.media().idsOfVolume(volume).filterNot { it in presentIds }
             gone.chunked(500).forEach { db.media().deleteByIds(it) }
             db.syncState().upsert(SyncStateEntity(volume, version, generation))
+            gone
+        }
+        if (fullRead) {
+            // A rebuilt MediaStore may give old ids to other files.
+            thumbnails.clearVolume(volume)
+        } else {
+            thumbnails.remove(volume, changed.map { it.id } + gone)
         }
     }
 
