@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
  * A thumbnail of a photo or a video, by MediaStore id.
  * [aspect] is long side / short side (≥ 1), see [thumbnailAspect].
  * [fast]: only Android's own thumbnail, shown while the sharp one is on its way (D-054 C).
+ * [fit]: the whole picture, not the centred square ("Original proportions", D-027; previews).
  */
 data class Thumbnail(
     val id: Long,
@@ -28,6 +29,7 @@ data class Thumbnail(
     val isVideo: Boolean,
     val aspect: Float = 1f,
     val fast: Boolean = false,
+    val fit: Boolean = false,
 )
 
 /** Long side / short side from MediaStore's size, capped for panoramas; 1 if unknown. */
@@ -42,7 +44,8 @@ private const val MAX_ASPECT = 4f
  * Whether the system thumbnail is sharp enough: tiles are cropped squares, so its short side
  * must cover the tile (a little tolerance avoids decoding the original for a few pixels).
  */
-fun isSharpEnough(width: Int, height: Int, tilePx: Int): Boolean = min(width, height) >= tilePx * 0.9f
+fun isSharpEnough(width: Int, height: Int, tilePx: Int, fit: Boolean = false): Boolean =
+    (if (fit) maxOf(width, height) else min(width, height)) >= tilePx * 0.9f
 
 /**
  * Loads thumbnails, never from the network (D-054):
@@ -63,10 +66,10 @@ class ThumbnailFetcher(
         val px = (options.size.width as? Dimension.Pixels)?.px ?: DEFAULT_PX
         val bitmap = when {
             data.fast -> withContext(ThumbnailWork.quick) { fastThumbnail(px) }
-            cache.covers(px) -> withContext(ThumbnailWork.quick) { cache.read(data.volume, data.id, px) }
+            cache.covers(px) -> withContext(ThumbnailWork.quick) { cache.read(data.volume, data.id, px, data.fit) }
                 ?: withContext(ThumbnailWork.heavy) {
                     // Another request (or the background preparation) may have made it meanwhile.
-                    cache.read(data.volume, data.id, px) ?: run {
+                    cache.read(data.volume, data.id, px, data.fit) ?: run {
                         currentCoroutineContext().ensureActive()
                         cache.make(data)
                     }
@@ -78,7 +81,7 @@ class ThumbnailFetcher(
     }
 
     private fun fastThumbnail(px: Int): Bitmap? {
-        if (cache.covers(px) && cache.has(data.volume, data.id)) return null
+        if (cache.covers(px) && cache.has(data.volume, data.id, data.fit)) return null
         return runCatching { resolver.loadThumbnail(data.uri(), Size(px, px), null) }.getOrNull()
     }
 
@@ -86,13 +89,13 @@ class ThumbnailFetcher(
         val uri = data.uri()
         // loadThumbnail fits the image *inside* the box: ask for a box as large as the long side
         // will be. The aspect is used on both sides because MediaStore ignores the photo rotation.
-        val box = (px * data.aspect).toInt()
+        val box = if (data.fit) px else (px * data.aspect).toInt()
         val system = runCatching { resolver.loadThumbnail(uri, Size(box, box), null) }.getOrNull()
-        if (system != null && isSharpEnough(system.width, system.height, px)) return system
+        if (system != null && isSharpEnough(system.width, system.height, px, data.fit)) return system
         currentCoroutineContext().ensureActive()
         return when {
-            data.isVideo -> runCatching { videoFrame(resolver, uri, px) }.getOrNull() ?: system
-            else -> runCatching { decodeImage(resolver, uri, px) }.getOrNull() ?: system
+            data.isVideo -> runCatching { videoFrame(resolver, uri, px, data.fit) }.getOrNull() ?: system
+            else -> runCatching { decodeImage(resolver, uri, px, data.fit) }.getOrNull() ?: system
         }
     }
 
@@ -103,7 +106,7 @@ class ThumbnailFetcher(
 
     class Key : Keyer<Thumbnail> {
         override fun key(data: Thumbnail, options: Options): String =
-            "thumb:${data.volume}:${data.id}:${if (data.fast) "fast" else "sharp"}:${options.size}"
+            "thumb:${data.volume}:${data.id}:${if (data.fast) "fast" else "sharp"}:${if (data.fit) "fit" else "crop"}:${options.size}"
     }
 
     private companion object {

@@ -8,6 +8,8 @@ data class FolderItem(
     val summary: FolderSummary,
     val visibility: FolderVisibility,
     val pinned: Boolean,
+    /** A cover chosen by hand (D-010). */
+    val customCover: Boolean = false,
 )
 
 /** The folder sections of home (D-006): Pinned, Folders, Hidden. */
@@ -52,7 +54,11 @@ object HomeLayout {
         val items = folders.map { summary ->
             val p = prefsByKey[summary.folderKey]
             val visibility = p?.visibility ?: FolderRules.defaultVisibility(summary.relativePath)
-            Triple(FolderItem(summary, visibility, pinned = p?.pinnedOrder != null), visibility, p?.pinnedOrder)
+            Triple(
+                FolderItem(summary, visibility, pinned = p?.pinnedOrder != null, customCover = p?.coverMediaId != null),
+                visibility,
+                p?.pinnedOrder,
+            )
         }
         val byName = compareBy<FolderItem, String>(String.CASE_INSENSITIVE_ORDER) { it.summary.folderName }
         return HomeSections(

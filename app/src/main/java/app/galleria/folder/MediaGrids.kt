@@ -13,6 +13,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -30,7 +35,11 @@ import app.galleria.media.Thumbnail
 import app.galleria.media.thumbnailAspect
 import coil3.compose.AsyncImage
 
-/** The photo grid of a folder and of "All" → Tutte: paged, bottom-up, pinch for columns. */
+/**
+ * The photo grid of a folder and of "All" → Tutte: paged, bottom-up, pinch for columns.
+ * In selection mode ([selection] not null) a tap selects and a sideways drag selects many (D-026);
+ * a long press always opens the preview.
+ */
 @Composable
 fun PagedMediaGrid(
     items: LazyPagingItems<MediaEntity>,
@@ -40,12 +49,35 @@ fun PagedMediaGrid(
     contentPadding: PaddingValues,
     onOpen: (MediaEntity) -> Unit,
     modifier: Modifier = Modifier,
+    selection: Set<Long>? = null,
+    onToggle: (Long) -> Unit = {},
+    onSelection: (Set<Long>) -> Unit = {},
+    onLongPress: ((MediaEntity) -> Unit)? = null,
+    fit: Boolean = false,
 ) {
+    val registry = remember { CellRegistry() }
+    val selecting = selection != null
+    val density = LocalDensity.current
+    val edgeTop = with(density) { contentPadding.calculateTopPadding().toPx() }
+    val heightPx = remember { mutableIntStateOf(0) }
+    val edgeBottom = heightPx.intValue - with(density) { contentPadding.calculateBottomPadding().toPx() }
     BottomUpGrid(
         columns = columns,
         state = state,
         contentPadding = contentPadding,
-        modifier = modifier.pinchColumns(columns, onColumnsChange),
+        modifier = modifier
+            .onSizeChanged { heightPx.intValue = it.height }
+            .pinchColumns(columns, onColumnsChange)
+            .dragToSelect(
+                enabled = selecting,
+                registry = registry,
+                state = state,
+                selection = selection,
+                idAt = { i -> if (i in 0 until items.itemCount) items.peek(i)?.id else null },
+                onSelection = onSelection,
+                edgeTop = edgeTop,
+                edgeBottom = edgeBottom,
+            ),
     ) {
         items(
             count = items.itemCount,
@@ -53,7 +85,20 @@ fun PagedMediaGrid(
             contentType = items.itemContentType { "media" },
         ) { index ->
             val media = items[index]
-            Ltr { MediaTile(media, onClick = { media?.let(onOpen) }, corner = 0.dp) }
+            if (selecting) {
+                DisposableEffect(index) { onDispose { registry.cells.remove(index) } }
+            }
+            Ltr {
+                MediaTile(
+                    media = media,
+                    onClick = { media?.let { if (selecting) onToggle(it.id) else onOpen(it) } },
+                    corner = 0.dp,
+                    onLongClick = onLongPress?.let { press -> { media?.let(press) } },
+                    selected = if (selecting && media != null) media.id in selection.orEmpty() else null,
+                    fit = fit,
+                    modifier = Modifier.registerCell(if (selecting) registry else null, index),
+                )
+            }
         }
     }
 }

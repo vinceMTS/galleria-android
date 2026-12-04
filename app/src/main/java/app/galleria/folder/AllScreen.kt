@@ -1,5 +1,6 @@
 package app.galleria.folder
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,39 +27,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewModelScope
-import androidx.paging.cachedIn
 import androidx.paging.compose.collectAsLazyPagingItems
 import app.galleria.R
 import app.galleria.data.MediaEntity
-import app.galleria.data.MediaRepository
-import app.galleria.data.Settings
-import kotlinx.coroutines.flow.SharingStarted
+import app.galleria.data.MediaFilter
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 
 /** The three levels of "All" (D-021). */
 enum class AllLevel(val label: Int) {
     Years(R.string.all_years),
     Months(R.string.all_months),
     All(R.string.all_all),
-}
-
-class AllViewModel(media: MediaRepository, private val settings: Settings) : ViewModel() {
-    val items = media.allPaged().cachedIn(viewModelScope)
-    val count = media.allCount.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
-    val months = media.allMonths.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val columns = settings.gridColumns.stateIn(viewModelScope, SharingStarted.Eagerly, GridColumns.DEFAULT)
-
-    fun setColumns(columns: Int) {
-        viewModelScope.launch { settings.setGridColumns(columns) }
-    }
 }
 
 /** A period to show in the grid of [target]: cells [newest]..[oldest] (indices, newest first). */
@@ -74,12 +56,18 @@ private val SELECTOR_HEIGHT = 64.dp
  * bottom (D-024). A year opens its months, a month opens All at that point.
  */
 @Composable
-fun AllScreen(viewModel: AllViewModel, onOpen: (MediaEntity) -> Unit) {
+fun AllScreen(viewModel: GridViewModel, onOpen: (MediaEntity) -> Unit) {
     val items = viewModel.items.collectAsLazyPagingItems()
     val count by viewModel.count.collectAsStateWithLifecycle()
     val months by viewModel.months.collectAsStateWithLifecycle()
     val columns by viewModel.columns.collectAsStateWithLifecycle()
+    val filter by viewModel.filter.collectAsStateWithLifecycle()
+    val selection by viewModel.selection.collectAsStateWithLifecycle()
     var level by rememberSaveable { mutableStateOf(AllLevel.All) }
+    val ui = remember { GridUi() }
+    val actions = rememberGridActions(viewModel, ui)
+
+    BackHandler(enabled = selection != null) { viewModel.endSelection() }
 
     val allState = rememberLazyGridState()
     val monthsState = rememberLazyGridState()
@@ -119,12 +107,12 @@ fun AllScreen(viewModel: AllViewModel, onOpen: (MediaEntity) -> Unit) {
 
     Box(Modifier.fillMaxSize()) {
         when (level) {
-            AllLevel.All -> PagedMediaGrid(
+            AllLevel.All -> MediaGridBody(
+                vm = viewModel,
                 items = items,
-                columns = columns,
-                onColumnsChange = viewModel::setColumns,
                 state = allState,
                 contentPadding = padding,
+                ui = ui,
                 onOpen = onOpen,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -159,8 +147,32 @@ fun AllScreen(viewModel: AllViewModel, onOpen: (MediaEntity) -> Unit) {
             )
         }
 
-        GridTopBar(stringResource(R.string.home_all), pluralStringResource(R.plurals.items_count, count, count))
-        LevelSelector(level, onChange = { level = it }, modifier = Modifier.align(Alignment.BottomCenter))
+        GridHeader(
+            title = stringResource(R.string.home_all),
+            count = count,
+            filter = filter,
+            onClearFilter = { viewModel.setFilter(MediaFilter.All) },
+            onSort = { ui.sortOpen = true },
+            selection = selection,
+            // Selection works on single files, so only in Tutte (D-026).
+            onSelect = if (level == AllLevel.All) ({ viewModel.startSelection() }) else null,
+            onCancelSelection = viewModel::endSelection,
+            onSelectAll = viewModel::toggleAll,
+        )
+        val selected = selection
+        if (selected != null) {
+            SelectionActions(
+                enabled = selected.isNotEmpty(),
+                onShare = { actions.share(selected) },
+                onCopy = { actions.copy(selected) },
+                onMove = { actions.move(selected) },
+                onDelete = { actions.delete(selected) },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        } else {
+            LevelSelector(level, onChange = { level = it }, modifier = Modifier.align(Alignment.BottomCenter))
+        }
+        GridOverlays(viewModel, ui, actions)
     }
 }
 

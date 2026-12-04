@@ -10,6 +10,8 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.room.withTransaction
+import app.galleria.files.MediaFiles
+import app.galleria.files.TrashedItem
 import app.galleria.media.ThumbnailCache
 import app.galleria.media.ThumbnailPreparer
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +39,7 @@ class MediaRepository(
     private val db: MediaDatabase,
     private val scope: CoroutineScope,
     thumbnails: ThumbnailCache,
+    private val files: MediaFiles,
 ) {
     private val indexer = MediaIndexer(context, db, thumbnails)
     private val preparer = ThumbnailPreparer(context, db, thumbnails, scope)
@@ -46,20 +49,37 @@ class MediaRepository(
     /** True while the index is being updated. */
     val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
 
+    private val _trashed = MutableStateFlow<List<TrashedItem>>(emptyList())
+
+    /** Android's trash (D-043), read again after every update of the index. */
+    val trashed: StateFlow<List<TrashedItem>> = _trashed.asStateFlow()
+
     val folders: Flow<List<FolderSummary>> = db.media().folders()
     val folderPrefs: Flow<List<FolderPrefsEntity>> = db.folderPrefs().all()
     val mediaCount: Flow<Int> = db.media().count()
 
     fun newest(limit: Int): Flow<List<MediaEntity>> = db.media().newest(limit)
 
-    /** All (D-021), newest first. */
-    fun allPaged(): Flow<PagingData<MediaEntity>> = pager { db.media().allPaged() }
-    val allCount: Flow<Int> = db.media().allCount()
-    val allMonths: Flow<List<MonthSummary>> = db.media().allMonths()
+    /** A grid (D-021, D-023, D-025): folder or All, in any order, with the filter. */
+    fun paged(query: MediaQuery): Flow<PagingData<MediaEntity>> = pager { db.media().paged(MediaSql.paged(query)) }
+    fun count(query: MediaQuery): Flow<Int> = db.media().count(MediaSql.count(query))
 
-    /** One folder, newest first (D-024; other orders arrive with "Sort and filter", D-023). */
-    fun folderPaged(folderKey: String): Flow<PagingData<MediaEntity>> = pager { db.media().folderPaged(folderKey) }
-    fun folderCount(folderKey: String): Flow<Int> = db.media().folderCount(folderKey)
+    /** Months of All (D-022) by the date All is sorted by. */
+    fun months(query: MediaQuery): Flow<List<MonthSummary>> = db.media().months(MediaSql.months(query))
+
+    /** Every id of a grid, in its order ("Select all"). */
+    suspend fun ids(query: MediaQuery): List<Long> = db.media().ids(MediaSql.ids(query))
+
+    /** The files of a selection; unknown ids (files gone meanwhile) are left out. */
+    suspend fun byIds(ids: Collection<Long>): List<MediaEntity> =
+        ids.chunked(5_000).flatMap { db.media().byIds(it) }
+
+    /** "Choose cover" (D-010); null goes back to the newest file. */
+    suspend fun setCover(folderKey: String, mediaId: Long?) = db.withTransaction {
+        if (db.folderPrefs().setCover(folderKey, mediaId) == 0) {
+            db.folderPrefs().upsert(listOf(currentPrefs(folderKey).copy(coverMediaId = mediaId)))
+        }
+    }
 
     /**
      * Placeholders keep the full item count, so the grid can jump anywhere (fast scroll, a month
@@ -73,6 +93,7 @@ class MediaRepository(
             _syncing.value = true
             try {
                 indexer.sync()
+                _trashed.value = files.trashed()
                 preparer.start()
             } finally {
                 _syncing.value = false

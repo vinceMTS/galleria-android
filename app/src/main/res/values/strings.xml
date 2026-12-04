@@ -49,11 +49,123 @@
     <string name="folder_include">Includi in Recenti e Tutto</string>
     <string name="folder_hide">Nascondi</string>
     <string name="folder_unhide">Mostra in home</string>
+    <string name="folder_reset_cover">Copertina automatica</string>
 
     <!-- All (D-021) -->
     <string name="all_years">Anni</string>
     <string name="all_months">Mesi</string>
     <string name="all_all">Tutte</string>
+
+    <!-- Grid header (D-027) and selection (D-026) -->
+    <string name="sort_button">Ordina</string>
+    <string name="select_button">Seleziona</string>
+    <string name="select_cancel">Annulla</string>
+    <string name="select_all">Tutti</string>
+    <string name="select_hint">Tocca o trascina</string>
+    <plurals name="selected_count">
+        <item quantity="one">%d selezionato</item>
+        <item quantity="other">%d selezionati</item>
+    </plurals>
+    <string name="action_share">Condividi</string>
+    <string name="action_copy">Copia</string>
+    <string name="action_move">Sposta</string>
+    <string name="action_delete">Elimina</string>
+    <string name="action_select">Seleziona</string>
+    <string name="action_copy_to">Copia in…</string>
+    <string name="action_move_to">Sposta in…</string>
+    <string name="action_cover">Usa come copertina</string>
+    <string name="share_failed">Non sono riuscito a preparare la condivisione</string>
+    <string name="undo">Annulla</string>
+    <string name="back">Indietro</string>
+
+    <!-- Sort and filter (D-023, D-025, D-027) -->
+    <string name="sort_show">Mostra</string>
+    <string name="sort_by">Ordina per</string>
+    <string name="filter_all">Tutti</string>
+    <string name="filter_photos">Foto</string>
+    <string name="filter_videos">Video</string>
+    <string name="filter_only_photos">Solo foto</string>
+    <string name="filter_only_videos">Solo video</string>
+    <string name="sort_date_taken">Data di scatto</string>
+    <string name="sort_date_added">Data di aggiunta</string>
+    <string name="sort_name">Nome</string>
+    <string name="sort_size">Dimensione</string>
+    <string name="sort_duration">Durata</string>
+    <string name="dir_newest_bottom">Recenti in basso</string>
+    <string name="dir_newest_top">Recenti in alto</string>
+    <string name="dir_a_z">A → Z</string>
+    <string name="dir_z_a">Z → A</string>
+    <string name="dir_largest_bottom">Grandi in basso</string>
+    <string name="dir_largest_top">Grandi in alto</string>
+    <string name="dir_longest_bottom">Lunghi in basso</string>
+    <string name="dir_longest_top">Lunghi in alto</string>
+    <string name="sort_all_note">In Tutto i più recenti sono sempre in basso. L\'ordine delle cartelle è unico per tutte.</string>
+    <string name="sort_original_aspect">Proporzioni originali</string>
+    <string name="sort_original_aspect_hint">Foto intere invece che ritagliate a quadrato</string>
+
+    <!-- Copy and move (D-026, D-042) -->
+    <plurals name="copy_title">
+        <item quantity="one">Copia %d elemento in</item>
+        <item quantity="other">Copia %d elementi in</item>
+    </plurals>
+    <plurals name="move_title">
+        <item quantity="one">Sposta %d elemento in</item>
+        <item quantity="other">Sposta %d elementi in</item>
+    </plurals>
+    <string name="new_folder_title">Nuova cartella</string>
+    <string name="new_folder_name">Nome</string>
+    <string name="new_folder_hint">Verrà creata in Immagini (Pictures).</string>
+    <string name="job_copying">Copio in %s</string>
+    <string name="job_moving">Sposto in %s</string>
+    <plurals name="job_copied">
+        <item quantity="one">%1$d elemento copiato in %2$s</item>
+        <item quantity="other">%1$d elementi copiati in %2$s</item>
+    </plurals>
+    <plurals name="job_moved">
+        <item quantity="one">%1$d elemento spostato in %2$s</item>
+        <item quantity="other">%1$d elementi spostati in %2$s</item>
+    </plurals>
+    <plurals name="job_failed">
+        <item quantity="one">%d file non copiato, l\'originale è intatto</item>
+        <item quantity="other">%d file non copiati, gli originali sono intatti</item>
+    </plurals>
+    <plurals name="job_not_deleted">
+        <item quantity="one">%d file copiato ma l\'originale non si è potuto eliminare</item>
+        <item quantity="other">%d file copiati ma gli originali non si sono potuti eliminare</item>
+    </plurals>
+
+    <!-- Trash (D-043) -->
+    <plurals name="job_trashed">
+        <item quantity="one">%d elemento in Eliminati di recente</item>
+        <item quantity="other">%d elementi in Eliminati di recente</item>
+    </plurals>
+    <plurals name="job_restored">
+        <item quantity="one">%d elemento ripristinato</item>
+        <item quantity="other">%d elementi ripristinati</item>
+    </plurals>
+    <plurals name="job_deleted_forever">
+        <item quantity="one">%d elemento eliminato definitivamente</item>
+        <item quantity="other">%d elementi eliminati definitivamente</item>
+    </plurals>
+    <string name="trash_title">Eliminati di recente</string>
+    <string name="trash_subtitle">Android li elimina dopo 30 giorni</string>
+    <string name="trash_empty">Nessun elemento eliminato di recente.</string>
+    <string name="trash_restore_all">Ripristina tutto</string>
+    <plurals name="trash_restore_n">
+        <item quantity="one">Ripristina %d</item>
+        <item quantity="other">Ripristina %d</item>
+    </plurals>
+    <string name="trash_delete_all">Elimina tutto</string>
+    <string name="trash_delete_now">Elimina subito</string>
+    <plurals name="trash_confirm_title">
+        <item quantity="one">Eliminare %d elemento per sempre?</item>
+        <item quantity="other">Eliminare %d elementi per sempre?</item>
+    </plurals>
+    <string name="trash_confirm_body">Non si potranno più recuperare.</string>
+    <plurals name="trash_days_left">
+        <item quantity="one">%d g</item>
+        <item quantity="other">%d g</item>
+    </plurals>
 
     <string name="viewer_not_yet">Il visualizzatore arriva con l\'argomento 05</string>
 </resources>

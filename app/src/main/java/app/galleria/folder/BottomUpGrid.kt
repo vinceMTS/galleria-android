@@ -1,38 +1,29 @@
 package app.galleria.folder
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
-/** Height of [GridTopBar] below the status bar; grids add it to their top padding. */
-val GRID_TOP_BAR_HEIGHT = 64.dp
+/** Height of [GridHeader] below the status bar; grids add it to their top padding. */
+val GRID_TOP_BAR_HEIGHT = 68.dp
 
 /**
  * A grid drawn from the bottom (D-024): item 0, the newest, is the bottom-right cell, and the grid
@@ -59,7 +50,8 @@ fun BottomUpGrid(
             reverseLayout = true,
             contentPadding = contentPadding,
             horizontalArrangement = Arrangement.spacedBy(spacing),
-            verticalArrangement = Arrangement.spacedBy(spacing),
+            // Bottom: a grid shorter than the screen sits at the bottom, near the thumb (D-024).
+            verticalArrangement = Arrangement.spacedBy(spacing, Alignment.Bottom),
             content = content,
         )
     }
@@ -107,27 +99,4 @@ fun Modifier.pinchColumns(columns: Int, onColumnsChange: (Int) -> Unit): Modifie
         onFewer = { change(GridColumns.fewer(current)) },
         onMore = { change(GridColumns.more(current)) },
     )
-}
-
-/**
- * Header of a grid (D-027): name and number of items, over the content so the photos scroll
- * under it. "Select" and "Sort and filter" arrive in the next steps.
- */
-@Composable
-fun GridTopBar(title: String, subtitle: String, modifier: Modifier = Modifier) {
-    Column(
-        modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-    ) {
-        Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-        )
-    }
 }

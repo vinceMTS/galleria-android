@@ -31,7 +31,29 @@ class MediaIndexer(
         db.media().deleteVolumesExcept(volumes)
         db.syncState().deleteVolumesExcept(volumes)
         for (volume in volumes) syncVolume(volume)
+        if (db.media().countWithoutDateAdded() > 0) for (volume in volumes) fillDateAdded(volume)
         addDefaultPrefsForNewFolders()
+    }
+
+    /**
+     * Rows indexed before "date added" existed (database version 1) get it here, without
+     * re-reading them as changed: that would throw away their saved thumbnails.
+     */
+    private suspend fun fillDateAdded(volume: String) {
+        val dates = HashMap<Long, Long>()
+        resolver.query(
+            MediaStore.Files.getContentUri(volume),
+            arrayOf(FileColumns._ID, FileColumns.DATE_ADDED, FileColumns.DATE_MODIFIED),
+            Bundle().apply { putString(ContentResolver.QUERY_ARG_SQL_SELECTION, mediaSelection()) },
+            null,
+        )?.use { c ->
+            while (c.moveToNext()) {
+                dates[c.getLong(0)] = dateAddedOf(c.getLong(1), c.getLong(2))
+            }
+        }
+        db.withTransaction {
+            for ((id, date) in dates) db.media().setDateAdded(id, date)
+        }
     }
 
     private suspend fun syncVolume(volume: String) {
@@ -101,6 +123,7 @@ class MediaIndexer(
             FileColumns.DURATION,
             FileColumns.WIDTH,
             FileColumns.HEIGHT,
+            FileColumns.DATE_ADDED,
         )
         val args = Bundle().apply {
             putString(
@@ -134,9 +157,14 @@ class MediaIndexer(
                     durationMillis = 9.longOrNull(),
                     width = 10.intOrNull(),
                     height = 11.intOrNull(),
+                    dateAddedMillis = dateAddedOf(12.longOrNull() ?: 0L, 7.longOrNull() ?: 0L),
                 )
             }
         }
         return result
     }
 }
+
+/** MediaStore's seconds → millis; files without it use their modification date. Never 0 (= "missing"). */
+internal fun dateAddedOf(dateAddedSeconds: Long, dateModifiedSeconds: Long): Long =
+    ((if (dateAddedSeconds > 0) dateAddedSeconds else dateModifiedSeconds) * 1000).coerceAtLeast(1)

@@ -20,6 +20,8 @@ data class HomeState(
     val recents: List<MediaEntity> = emptyList(),
     val allCount: Int = 0,
     val sections: HomeSections = HomeSections(emptyList(), emptyList(), emptyList()),
+    /** Files in Android's trash (D-043): "Recently deleted" shows only when there are some. */
+    val trashCount: Int = 0,
 )
 
 class HomeViewModel(
@@ -34,13 +36,15 @@ class HomeViewModel(
                 media.newest(HomeLayout.recentCount(rows)),
                 media.folders,
                 media.folderPrefs,
-            ) { newest, folders, prefs ->
+                media.trashed,
+            ) { newest, folders, prefs, trashed ->
                 val sections = HomeLayout.sections(folders, prefs)
                 HomeState(
                     loaded = true,
                     recents = newest.asReversed(),
                     allCount = HomeLayout.allCount(sections),
                     sections = sections,
+                    trashCount = trashed.size,
                 )
             }
         }
@@ -53,6 +57,11 @@ class HomeViewModel(
     fun setExcluded(item: FolderItem, excluded: Boolean) {
         val visibility = if (excluded) FolderVisibility.ExcludedFromAll else FolderVisibility.Normal
         viewModelScope.launch { media.setVisibility(item.summary.folderKey, visibility) }
+    }
+
+    /** Back to the newest file as cover (D-010). */
+    fun resetCover(item: FolderItem) {
+        viewModelScope.launch { media.setCover(item.summary.folderKey, null) }
     }
 
     fun setHidden(item: FolderItem, hidden: Boolean) {

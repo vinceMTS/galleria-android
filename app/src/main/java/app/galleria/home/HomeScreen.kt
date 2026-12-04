@@ -56,6 +56,7 @@ class HomeNavigation(
     val openFolder: (FolderSummary) -> Unit,
     val openAll: () -> Unit,
     val openMedia: (MediaEntity) -> Unit,
+    val openTrash: () -> Unit,
 )
 
 private const val SPAN = 12 // Recents 4 columns (span 3), Pinned 2 (span 6), Folders 3 (span 4)
@@ -157,6 +158,22 @@ private fun homeRows(
                 },
             )
         }
+
+    // Very top: Recently deleted (D-043), only when the trash is not empty.
+    if (state.trashCount > 0) {
+        rows += Row.Full("trash") {
+            Text(
+                stringResource(R.string.trash_title) + " · " + state.trashCount,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = nav.openTrash)
+                    .padding(start = 4.dp, top = 8.dp, bottom = 8.dp),
+            )
+        }
+    }
 
     // Top: Hidden, closed.
     if (sections.hidden.isNotEmpty()) {
@@ -292,6 +309,9 @@ private fun FolderMenu(item: FolderItem, open: Boolean, onDismiss: () -> Unit, v
                 MenuAction(R.string.folder_exclude, onDismiss) { viewModel.setExcluded(item, true) }
             }
             MenuAction(R.string.folder_hide, onDismiss) { viewModel.setHidden(item, true) }
+        }
+        if (item.customCover) {
+            MenuAction(R.string.folder_reset_cover, onDismiss) { viewModel.resetCover(item) }
         }
     }
 }

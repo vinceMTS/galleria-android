@@ -4,6 +4,8 @@ import android.app.Application
 import app.galleria.data.MediaDatabase
 import app.galleria.data.MediaRepository
 import app.galleria.data.Settings
+import app.galleria.files.FileJobs
+import app.galleria.files.MediaFiles
 import app.galleria.media.ThumbnailCache
 import app.galleria.media.ThumbnailFetcher
 import coil3.ImageLoader
@@ -20,7 +22,11 @@ class AppContainer(app: Application) {
 
     /** Saved thumbnails (D-054 B), as large as a tile of the 3-column grid. */
     val thumbnails = app.resources.displayMetrics.let { ThumbnailCache(app, minOf(it.widthPixels, it.heightPixels) / 3) }
-    val media = MediaRepository(app, database, scope, thumbnails)
+    val files = MediaFiles(app)
+    val media = MediaRepository(app, database, scope, thumbnails, files)
+
+    /** Actions on files (D-026), running in the app's scope; after each one the index is updated. */
+    val jobs = FileJobs(app, files, scope, onChanged = { media.syncInBackground() })
 }
 
 class GalleriaApp : Application(), SingletonImageLoader.Factory {

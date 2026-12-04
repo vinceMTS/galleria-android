@@ -1,16 +1,21 @@
 package app.galleria.data
 
 import android.content.Context
+import androidx.paging.PagingSource
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
-import androidx.paging.PagingSource
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.RawQuery
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -20,7 +25,7 @@ import kotlinx.coroutines.flow.Flow
  */
 @Entity(
     tableName = "media",
-    indices = [Index("folderKey", "dateMillis"), Index("dateMillis"), Index("volume")],
+    indices = [Index("folderKey", "dateMillis"), Index("dateMillis"), Index("dateAddedMillis"), Index("volume")],
 )
 data class MediaEntity(
     /** MediaStore `_ID`. */
@@ -37,6 +42,8 @@ data class MediaEntity(
     val dateModifiedMillis: Long,
     /** The file's date (D-029): taken → name → modified. */
     val dateMillis: Long,
+    /** When MediaStore first saw the file ("date added", D-023); 0 until filled in (see [MediaIndexer]). */
+    @ColumnInfo(defaultValue = "0") val dateAddedMillis: Long,
     val sizeBytes: Long,
     val durationMillis: Long?,
     val width: Int?,
@@ -65,7 +72,7 @@ data class FolderPrefsEntity(
     val visibility: FolderVisibility,
     /** Position among pinned folders; null if not pinned. */
     val pinnedOrder: Int? = null,
-    /** Cover chosen by hand (MediaStore id); null = latest file (D-010). Not used yet. */
+    /** Cover chosen by hand (MediaStore id); null = latest file (D-010). */
     val coverMediaId: Long? = null,
 )
 
@@ -152,8 +159,12 @@ interface MediaDao {
             SELECT m.folderKey, MAX(m.folderName) AS folderName, MAX(m.relativePath) AS relativePath,
                 COUNT(*) AS itemCount, SUM(m.isVideo) AS videoCount,
                 MAX(m.dateModifiedMillis) AS lastModifiedMillis,
-                (SELECT m2.id FROM media m2 WHERE m2.folderKey = m.folderKey
-                    ORDER BY m2.dateMillis DESC, m2.id DESC LIMIT 1) AS coverId
+                COALESCE(
+                    (SELECT m3.id FROM folder_prefs p JOIN media m3 ON m3.id = p.coverMediaId
+                        WHERE p.folderKey = m.folderKey AND m3.folderKey = m.folderKey),
+                    (SELECT m2.id FROM media m2 WHERE m2.folderKey = m.folderKey
+                        ORDER BY m2.dateMillis DESC, m2.id DESC LIMIT 1)
+                ) AS coverId
             FROM media m GROUP BY m.folderKey
         ) f JOIN media c ON c.id = f.coverId
         """
@@ -164,33 +175,27 @@ interface MediaDao {
     @Query("SELECT m.* $IN_ALL $NEWEST_FIRST LIMIT :limit")
     fun newest(limit: Int): Flow<List<MediaEntity>>
 
-    @Query("SELECT m.* $IN_ALL $NEWEST_FIRST")
-    fun allPaged(): PagingSource<Int, MediaEntity>
+    /** A grid with any order and filter (D-023, D-025): see [MediaSql]. */
+    @RawQuery(observedEntities = [MediaEntity::class, FolderPrefsEntity::class])
+    fun paged(query: SupportSQLiteQuery): PagingSource<Int, MediaEntity>
 
-    @Query("SELECT COUNT(*) $IN_ALL")
-    fun allCount(): Flow<Int>
+    @RawQuery(observedEntities = [MediaEntity::class, FolderPrefsEntity::class])
+    fun count(query: SupportSQLiteQuery): Flow<Int>
 
-    /**
-     * Months of All, newest first. SQLite takes the bare columns (the cover) from the row with
-     * the newest date of each group, so one pass is enough even with tens of thousands of files.
-     */
-    @Query(
-        """
-        SELECT strftime('%Y-%m', m.dateMillis / 1000, 'unixepoch', 'localtime') AS month,
-            COUNT(*) AS itemCount, MAX(m.dateMillis) AS newestMillis,
-            m.id AS coverId, m.volume AS coverVolume, m.isVideo AS coverIsVideo,
-            m.width AS coverWidth, m.height AS coverHeight
-        $IN_ALL
-        GROUP BY month ORDER BY month DESC
-        """
-    )
-    fun allMonths(): Flow<List<MonthSummary>>
+    @RawQuery(observedEntities = [MediaEntity::class, FolderPrefsEntity::class])
+    fun months(query: SupportSQLiteQuery): Flow<List<MonthSummary>>
 
-    @Query("SELECT m.* FROM media m WHERE m.folderKey = :folderKey $NEWEST_FIRST")
-    fun folderPaged(folderKey: String): PagingSource<Int, MediaEntity>
+    @RawQuery
+    suspend fun ids(query: SupportSQLiteQuery): List<Long>
 
-    @Query("SELECT COUNT(*) FROM media WHERE folderKey = :folderKey")
-    fun folderCount(folderKey: String): Flow<Int>
+    @Query("SELECT * FROM media WHERE id IN (:ids)")
+    suspend fun byIds(ids: List<Long>): List<MediaEntity>
+
+    @Query("SELECT COUNT(*) FROM media WHERE dateAddedMillis = 0")
+    suspend fun countWithoutDateAdded(): Int
+
+    @Query("UPDATE media SET dateAddedMillis = :dateAdded WHERE id = :id")
+    suspend fun setDateAdded(id: Long, dateAdded: Long)
 
     /** Every file, newest first: the order in which thumbnails are prepared. */
     @Query("SELECT id, volume, isVideo, width, height FROM media ORDER BY dateMillis DESC, id DESC")
@@ -213,6 +218,9 @@ interface FolderPrefsDao {
 
     @Query("SELECT MAX(pinnedOrder) FROM folder_prefs")
     suspend fun maxPinnedOrder(): Int?
+
+    @Query("UPDATE folder_prefs SET coverMediaId = :mediaId WHERE folderKey = :folderKey")
+    suspend fun setCover(folderKey: String, mediaId: Long?): Int
 }
 
 @Dao
@@ -229,7 +237,7 @@ interface SyncStateDao {
 
 @Database(
     entities = [MediaEntity::class, FolderPrefsEntity::class, SyncStateEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class MediaDatabase : RoomDatabase() {
@@ -239,7 +247,17 @@ abstract class MediaDatabase : RoomDatabase() {
 
     companion object {
         fun create(context: Context): MediaDatabase =
-            Room.databaseBuilder(context, MediaDatabase::class.java, "galleria.db").build()
+            Room.databaseBuilder(context, MediaDatabase::class.java, "galleria.db")
+                .addMigrations(MIGRATION_1_2)
+                .build()
+    }
+}
+
+/** 1 → 2: "date added" for sorting (D-023). Old rows get 0 and are filled in by the next sync. */
+private val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE media ADD COLUMN dateAddedMillis INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_media_dateAddedMillis ON media (dateAddedMillis)")
     }
 }
 
